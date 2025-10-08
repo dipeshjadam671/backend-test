@@ -2,6 +2,26 @@ const Users = require("../Model/UserModel");
 const bcrypt = require("bcrypt");
 const { setUser } = require("../Services/authtoken");
 
+// Validation helper functions
+const validateEmail = (email) => {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return emailRegex.test(email);
+};
+
+const validatePassword = (password) => {
+  // At least 8 characters, 1 uppercase, 1 lowercase, 1 number, 1 special character
+  const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/;
+  return passwordRegex.test(password);
+};
+
+const validateName = (name) => {
+  return name && name.trim().length >= 2 && name.trim().length <= 50;
+};
+
+const sanitizeInput = (input) => {
+  return input.trim();
+};
+
 const getUser = async (req, res) => {
   try {
     const user = await Users.find();
@@ -11,44 +31,89 @@ const getUser = async (req, res) => {
   }
 };
 
-// const createUser = async(req,res)=>{
-//     try {
-//         const {name,email,password} = req.body
-//         const user = new Users ({name,email,password})
-//         const saved = await user.save()
-//         res.status(201).json({message:'User created successfully',saved})
-//     } catch (error) {
-//         res.status(401).json({message:'User cant be insert in database'})
-//     }
-// }
-
 const updateUser = async (req, res) => {
   try {
     const { id } = req.params;
     const { name, email, password } = req.body;
-    const updated = await Users.findByIdAndUpdate(id, {
-      name,
-      email,
-      password,
-    });
-    if (!updated) {
-      res.status(404).json({ message: "User not find" });
+
+    // Validate ID format
+    if (!id || !id.match(/^[0-9a-fA-F]{24}$/)) {
+      return res.status(400).json({ message: "Invalid user ID format" });
     }
-    res.status(200).json({ message: "user find and updated" });
+
+    // Validate at least one field is provided
+    if (!name && !email && !password) {
+      return res.status(400).json({ message: "At least one field is required to update" });
+    }
+
+    const updateData = {};
+
+    // Validate and sanitize name if provided
+    if (name !== undefined) {
+      const sanitizedName = sanitizeInput(name);
+      if (!validateName(sanitizedName)) {
+        return res.status(400).json({ message: "Name must be between 2 and 50 characters" });
+      }
+      updateData.name = sanitizedName;
+    }
+
+    // Validate email if provided
+    if (email !== undefined) {
+      const sanitizedEmail = sanitizeInput(email).toLowerCase();
+      if (!validateEmail(sanitizedEmail)) {
+        return res.status(400).json({ message: "Invalid email format" });
+      }
+      
+      // Check if email already exists for another user
+      const existingUser = await Users.findOne({ email: sanitizedEmail, _id: { $ne: id } });
+      if (existingUser) {
+        return res.status(400).json({ message: "Email already in use by another user" });
+      }
+      updateData.email = sanitizedEmail;
+    }
+
+    // Validate and hash password if provided
+    if (password !== undefined) {
+      if (!validatePassword(password)) {
+        return res.status(400).json({ 
+          message: "Password must be at least 8 characters long and contain uppercase, lowercase, number, and special character" 
+        });
+      }
+      const hashedPassword = await bcrypt.hash(password, 10);
+      updateData.password = hashedPassword;
+    }
+
+    const updated = await Users.findByIdAndUpdate(id, updateData, { new: true });
+    
+    if (!updated) {
+      return res.status(404).json({ message: "User not found" });
+    }
+    
+    res.status(200).json({ message: "User updated successfully", user: { id: updated._id, name: updated.name, email: updated.email } });
   } catch (error) {
-    res.status(400).json({ message: "please enter the valid input field" });
+    console.error("Update error:", error);
+    res.status(500).json({ message: "Internal server error" });
   }
 };
 
 const deleteUser = async (req, res) => {
   try {
     const { id } = req.params;
-    const deleteUser = await Users.findByIdAndDelete(id);
-    if (!deleteUser) {
-      res.status(404).json({ message: "User not found" });
+    
+    // Validate ID format
+    if (!id || !id.match(/^[0-9a-fA-F]{24}$/)) {
+      return res.status(400).json({ message: "Invalid user ID format" });
     }
-    res.status(200).json({ message: "User delete successfully" });
+
+    const deleteUser = await Users.findByIdAndDelete(id);
+    
+    if (!deleteUser) {
+      return res.status(404).json({ message: "User not found" });
+    }
+    
+    res.status(200).json({ message: "User deleted successfully" });
   } catch (error) {
+    console.error("Delete error:", error);
     res.status(500).json({ message: "Internal server error" });
   }
 };
@@ -56,37 +121,103 @@ const deleteUser = async (req, res) => {
 const registerUser = async (req, res) => {
   try {
     const { name, email, password } = req.body;
-    const userdata = await Users.findOne({ email });
+
+    // Validate all fields are present
+    if (!name || !email || !password) {
+      return res.status(400).json({ message: "All fields (name, email, password) are required" });
+    }
+
+    // Sanitize inputs
+    const sanitizedName = sanitizeInput(name);
+    const sanitizedEmail = sanitizeInput(email).toLowerCase();
+
+    // Validate name
+    if (!validateName(sanitizedName)) {
+      return res.status(400).json({ message: "Name must be between 2 and 50 characters" });
+    }
+
+    // Validate email
+    if (!validateEmail(sanitizedEmail)) {
+      return res.status(400).json({ message: "Invalid email format" });
+    }
+
+    // Validate password
+    if (!validatePassword(password)) {
+      return res.status(400).json({ 
+        message: "Password must be at least 8 characters long and contain uppercase, lowercase, number, and special character" 
+      });
+    }
+
+    // Check if user already exists
+    const userdata = await Users.findOne({ email: sanitizedEmail });
     if (userdata) {
       return res.status(400).json({ message: "User already exists" });
     }
+
+    // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
+
+    // Create new user
     const newUser = await Users.create({
-      name,
-      email,
+      name: sanitizedName,
+      email: sanitizedEmail,
       password: hashedPassword,
     });
-    res.status(201).json({ message: "User register successfully", newUser });
+
+    res.status(201).json({ 
+      message: "User registered successfully", 
+      user: { id: newUser._id, name: newUser.name, email: newUser.email } 
+    });
   } catch (error) {
     console.error("Signup error:", error);
     res.status(500).json({ message: "Internal server error" });
   }
 };
+
 const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
-    const user = await Users.findOne({ email });
+
+    // Validate all fields are present
+    if (!email || !password) {
+      return res.status(400).json({ message: "Email and password are required" });
+    }
+
+    // Sanitize email
+    const sanitizedEmail = sanitizeInput(email).toLowerCase();
+
+    // Validate email format
+    if (!validateEmail(sanitizedEmail)) {
+      return res.status(400).json({ message: "Invalid email format" });
+    }
+
+    // Validate password is not empty
+    if (password.trim().length === 0) {
+      return res.status(400).json({ message: "Password cannot be empty" });
+    }
+
+    // Find user
+    const user = await Users.findOne({ email: sanitizedEmail });
     if (!user) {
-      return res.status(404).json({ message: "Invalid UserId and Password" });
+      return res.status(401).json({ message: "Invalid email or password" });
     }
-    const token = setUser(user)
-    const isMatch = bcrypt.compare(password, user.password);
+
+    // Compare password
+    const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      return res.status(404).json({ message: "Password cant match" });
+      return res.status(401).json({ message: "Invalid email or password" });
     }
-    res.status(200).json({ message: "User find successfully", user:{id:user._id,name:user.name,email:user.email},token });
+
+    // Generate token
+    const token = setUser(user);
+
+    res.status(200).json({ 
+      message: "Login successful", 
+      user: { id: user._id, name: user.name, email: user.email }, 
+      token 
+    });
   } catch (error) {
-    console.log(error, "error");
+    console.error("Login error:", error);
     res.status(500).json({ message: "Internal server error" });
   }
 };
