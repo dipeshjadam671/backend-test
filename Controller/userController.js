@@ -1,6 +1,6 @@
 const Users = require("../Model/UserModel");
 const bcrypt = require("bcrypt");
-const { setUser } = require("../Services/authtoken");
+const { token_Generator } = require("../Services/authtoken");
 
 // Validation helper functions
 const validateEmail = (email) => {
@@ -9,7 +9,7 @@ const validateEmail = (email) => {
 };
 
 const validatePassword = (password) => {
-  // At least 8 characters, 1 uppercase, 1 lowercase, 1 number, 1 special character
+  // atlist 8 character 1 upperchar, 1 special, ,1 lower ,1 number
   const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/;
   return passwordRegex.test(password);
 };
@@ -36,7 +36,7 @@ const updateUser = async (req, res) => {
     const { id } = req.params;
     const { name, email, password } = req.body;
 
-    // Validate ID format
+    // Validation id 
     if (!id || !id.match(/^[0-9a-fA-F]{24}$/)) {
       return res.status(400).json({ message: "Invalid user ID format" });
     }
@@ -65,7 +65,7 @@ const updateUser = async (req, res) => {
       }
       
       // Check if email already exists for another user
-      const existingUser = await Users.findOne({ email: sanitizedEmail, _id: { $ne: id } });
+      const existingUser = await Users.findOne({ email: sanitizedEmail });
       if (existingUser) {
         return res.status(400).json({ message: "Email already in use by another user" });
       }
@@ -148,7 +148,7 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // Check if user already exists
+    ///check using exist or not
     const userdata = await Users.findOne({ email: sanitizedEmail });
     if (userdata) {
       return res.status(400).json({ message: "User already exists" });
@@ -157,16 +157,19 @@ const registerUser = async (req, res) => {
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Create new user
+    // Create new users
     const newUser = await Users.create({
       name: sanitizedName,
       email: sanitizedEmail,
       password: hashedPassword,
     });
 
-    res.status(201).json({ 
-      message: "User registered successfully", 
-      user: { id: newUser._id, name: newUser.name, email: newUser.email } 
+    // Generate token
+    const token = token_Generator(newUser);
+    res.status(200).json({ 
+      message: "Register successful", 
+      user: { id: newUser._id, name: newUser.name, email: newUser.email }, 
+      token 
     });
   } catch (error) {
     console.error("Signup error:", error);
@@ -177,7 +180,7 @@ const registerUser = async (req, res) => {
 const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
-
+  
     // Validate all fields are present
     if (!email || !password) {
       return res.status(400).json({ message: "Email and password are required" });
@@ -209,7 +212,7 @@ const loginUser = async (req, res) => {
     }
 
     // Generate token
-    const token = setUser(user);
+    const token = token_Generator(user);
 
     res.status(200).json({ 
       message: "Login successful", 
